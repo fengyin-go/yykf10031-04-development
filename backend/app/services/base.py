@@ -11,6 +11,10 @@ from typing import Any, Callable
 from app.store import store
 
 
+class DomainError(Exception):
+    """领域规则校验失败：路由层捕获后原样返回给前端。"""
+
+
 class BaseModuleService:
     MODULE = ""
     ENTITY = ""
@@ -88,8 +92,13 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        """执行动作，完成后自动触发已注册的跨模块数据流钩子。"""
+    def run_action(
+        self, entry_id: int, action: str, remark: str | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        """执行动作，完成后自动触发已注册的跨模块数据流钩子。
+
+        remark 用于给需要附加信息的动作（如改选场地）携带业务参数。
+        """
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"

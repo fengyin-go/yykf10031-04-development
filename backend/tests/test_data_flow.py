@@ -24,7 +24,7 @@ class TestDataFlowService:
     """测试 DataFlowService 注册和执行。"""
 
     def test_all_six_flows_registered(self):
-        """验证六条数据流全部注册。"""
+        """验证七条数据流全部注册。"""
         flows = data_flow_service.list_flows()
         flow_ids = {f["flow_id"] for f in flows}
         expected = {
@@ -34,8 +34,9 @@ class TestDataFlowService:
             "skill-to-digitization",
             "grant-to-donation",
             "patrol-to-site",
+            "workshop-revoke-to-notice",
         }
-        assert flow_ids == expected, f"期望6条数据流，实际: {flow_ids}"
+        assert flow_ids == expected, f"期望7条数据流，实际: {flow_ids}"
 
     def test_flow_descriptions_non_empty(self):
         """验证每条数据流都有业务描述。"""

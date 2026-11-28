@@ -48,6 +48,43 @@
       </ul>
     </div>
 
+    <!-- 候补场地安置：换址看板（受影响课程 + 仍可用的候补场地） -->
+    <div v-if="meta.key === 'venue_relocation' && relocationBoard" class="cross-module-panel" data-testid="relocation-board">
+      <h4>换址看板（已撤销基地：{{ relocationBoard.已撤销基地.join('、') || '无' }}）</h4>
+      <ul class="cross-module-list">
+        <li v-for="course in relocationBoard.受影响课程" :key="course.活动主题" class="cross-module-item">
+          <span class="cm-label">{{ course.活动主题 }}（{{ course.主讲传承人 }}）：</span>
+          <span :class="{ 'cm-warn': course.安置状态 !== '已确认' }">
+            {{ course.安置状态 }}<template v-if="course.候补场地">｜{{ course.候补场地 }} {{ course.使用时段 }}</template>
+          </span>
+        </li>
+        <li v-if="!relocationBoard.受影响课程.length" class="cross-module-item">
+          <span class="cm-label">受影响课程</span>
+          <span>暂无</span>
+        </li>
+      </ul>
+      <h4>仍可用的候补场地</h4>
+      <ul class="cross-module-list">
+        <li v-for="slot in relocationBoard.候补场地" :key="`${slot.场地名称}-${slot.使用时段}`" class="cross-module-item">
+          <span class="cm-label">{{ slot.场地名称 }} {{ slot.使用时段 }}：</span>
+          <span :class="{ 'cm-warn': !slot.可用 }">
+            {{ slot.可用 ? `可承接（${slot.容量}）` : `已被「${slot.占用课程}」占用` }}
+          </span>
+        </li>
+      </ul>
+    </div>
+
+    <!-- 传习活动：开课地点确认与安置进度 -->
+    <div v-if="meta.key === 'teaching_activity' && teachingRelocation.length" class="cross-module-panel" data-testid="teaching-relocation">
+      <h4>开课地点确认与安置进度</h4>
+      <ul class="cross-module-list">
+        <li v-for="item in teachingRelocation" :key="item.key" class="cross-module-item">
+          <span class="cm-label">{{ item.label }}：</span>
+          <span :class="{ 'cm-warn': item.warning }">{{ item.value }}</span>
+        </li>
+      </ul>
+    </div>
+
     <table class="data-table">
       <thead>
         <tr>
@@ -111,9 +148,11 @@ import {
   createEntry,
   downloadEntries,
   listEntries,
+  loadRelocationBoard,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import type { RelocationBoard } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -144,6 +183,57 @@ const statusSummary = computed(() =>
 // 跨模块联动数据
 const crossInheritorRows = ref<EntryRow[]>([])
 const crossMediaRows = ref<EntryRow[]>([])
+
+// 候补场地安置：换址看板与开课通知
+const relocationBoard = ref<RelocationBoard | null>(null)
+const courseNoticeRows = ref<EntryRow[]>([])
+
+async function refreshRelocationData() {
+  if (props.moduleKey === 'venue_relocation' || props.moduleKey === 'teaching_activity') {
+    try {
+      relocationBoard.value = await loadRelocationBoard()
+    } catch { /* 静默失败 */ }
+  } else {
+    relocationBoard.value = null
+  }
+  if (props.moduleKey === 'teaching_activity') {
+    try {
+      const result = await listEntries('course_notice', {})
+      courseNoticeRows.value = result.items
+    } catch { /* 静默失败 */ }
+  } else {
+    courseNoticeRows.value = []
+  }
+}
+
+// 传习活动页：逐课程汇总安置进度与通知状态，便于讲师接续原申请
+const teachingRelocation = computed(() => {
+  if (props.moduleKey !== 'teaching_activity') return []
+  const boardCourses = relocationBoard.value?.受影响课程 ?? []
+  return rows.value.map((row) => {
+    const course = String(row['活动主题'] ?? '')
+    const placement = boardCourses.find((item) => item.活动主题 === course)
+    const notices = courseNoticeRows.value.filter((notice) => notice['关联课程'] === course)
+    const noticeText = notices.length
+      ? notices.map((notice) => `${notice['通知类型']}(${notice.status})`).join('、')
+      : '暂无通知'
+    const placementText = placement
+      ? `安置${placement.安置状态}${placement.候补场地 ? `：${placement.候补场地}${placement.使用时段}` : ''}`
+      : '未提交安置'
+    const confirmed = notices.some(
+      (notice) => notice['通知类型'] === '正式开课通知' && notice.status === '已发出',
+    )
+    const invalidOld = notices.some(
+      (notice) => notice['通知类型'] === '旧地点通知' && notice.status === '已失效',
+    )
+    return {
+      key: String(row.id),
+      label: course,
+      value: `${placementText}｜${noticeText}`,
+      warning: !confirmed && (placement?.安置状态 === '待改选' || invalidOld),
+    }
+  })
+})
 
 const crossModuleInfo = computed(() => {
   // 评估模块：显示关联传承人审批状态
@@ -197,6 +287,7 @@ watch(
         crossMediaRows.value = result.items
       } catch { /* 静默失败 */ }
     }
+    await refreshRelocationData()
   },
   { immediate: true },
 )
@@ -238,8 +329,18 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  // 改选场地需要补充新场地与时段，作为动作备注一并提交
+  let remark: string | undefined
+  if (meta.key === 'venue_relocation' && action === '改选场地') {
+    const input = window.prompt(
+      '请输入新的候补场地与时段（如：南室 周六14:00-16:00）',
+      String(row['使用时段'] ?? ''),
+    )
+    if (input === null) return
+    remark = input
+  }
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, remark)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {
@@ -253,6 +354,7 @@ async function reload() {
     const payload = await listEntries(meta.key, filters.value)
     rows.value = payload.items
     total.value = payload.total
+    await refreshRelocationData()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }

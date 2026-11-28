@@ -26,6 +26,8 @@ from app.services.site_protection import SiteProtectionService
 from app.services.internation import InternationService
 from app.services.donation import DonationService
 from app.services.patrol_log import PatrolLogService
+from app.services.venue_relocation import VenueRelocationService
+from app.services.course_notice import CourseNoticeService
 
 SERVICES: dict[str, BaseModuleService] = {
     "item_registry": ItemRegistryService(),
@@ -48,6 +50,8 @@ SERVICES: dict[str, BaseModuleService] = {
     "internation": InternationService(),
     "donation": DonationService(),
     "patrol_log": PatrolLogService(),
+    "venue_relocation": VenueRelocationService(),
+    "course_notice": CourseNoticeService(),
 }
 
 

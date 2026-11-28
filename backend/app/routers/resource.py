@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
-from app.services.base import BaseModuleService
+from app.services.base import BaseModuleService, DomainError
 from app.services.data_flow import data_flow_service
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
@@ -90,16 +90,22 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
-    entry, missing = service.create_entry(payload.values)
+    try:
+        entry, missing = service.create_entry(payload.values)
+    except DomainError as exc:
+        return ActionResult(ok=False, message=str(exc))
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
-    return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
+    # 领域服务可在新建记录上挂 _message 说明业务结果（如档期冲突转待改选）
+    message = entry.pop("_message", None) if entry else None
+    return ActionResult(ok=True, message=message or f"{service.ENTITY}已登记", entry=entry)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), remark=payload.remark)
 
     # 检查并返回触发的跨模块数据流结果
     cross_flow_results: list[dict[str, Any]] = []

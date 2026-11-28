@@ -262,6 +262,42 @@ def flow_patrol_to_site_protection(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def flow_workshop_revoke_to_course_notice(entry: dict[str, Any]) -> dict[str, Any]:
+    """Flow 7: 传习基地撤销后，联动受影响课程的旧地点通知失效。
+
+    当基地状态变为「已撤销」时：
+    - 找出活动地点落在该基地的传习活动
+    - 这些课程已发出的旧地点通知置为「已失效」（记录保留可查）
+    - 此后这些课程须通过候补场地安置取得新安排才能确认开课
+    """
+    from app.services.course_notice import CourseNoticeService
+
+    base_names = {
+        str(entry.get("基地名称", "")).strip(),
+        str(entry.get("依托单位", "")).strip(),
+    } - {""}
+    notice_service = CourseNoticeService()
+    affected: list[int] = []
+    invalidated = 0
+
+    for row in store.rows("teaching_activity"):
+        if str(row.get("活动地点", "")).strip() in base_names:
+            row["abnormal"] = True
+            row["备注说明"] = f"{row.get('备注说明', '')}（所在基地已撤销，待换址安置）".strip()
+            affected.append(int(row.get("id", 0)))
+            invalidated += notice_service.invalidate_old_notices(
+                str(row.get("活动主题", "")))
+
+    return {
+        "ok": True,
+        "message": (
+            f"基地撤销联动：{len(affected)} 门课程待换址安置，"
+            f"{invalidated} 条旧地点通知已失效"),
+        "affected_entity": "course_notice",
+        "affected_ids": affected,
+    }
+
+
 # ── 单例初始化 ──────────────────────────────────────────────────
 
 data_flow_service = DataFlowService()
@@ -312,4 +348,12 @@ data_flow_service.register(
     "patrol_log", "签认巡查",
     "巡查记录签认后联动保护区域复查状态",
     flow_patrol_to_site_protection,
+)
+
+# Flow 7: 基地撤销 → 开课通知
+data_flow_service.register(
+    "workshop-revoke-to-notice",
+    "workshop", "撤销基地",
+    "传习基地撤销后，受影响课程的旧地点通知失效（保留可查），课程转入候补场地安置",
+    flow_workshop_revoke_to_course_notice,
 )
